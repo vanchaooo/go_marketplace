@@ -15,7 +15,7 @@ import (
 )
 
 func main() {
-	// Config
+	// Конфиг
 	config, err := config.Load()
 	if err != nil {
 		log.Fatalf("Config: %v", err)
@@ -49,6 +49,9 @@ func main() {
 	walletService := service.NewWalletService(walletRepository, userRepository)
 	walletHandler := handler.NewWalletHandler(walletService)
 
+	cartRepository := repository.NewCartRepository(pool)
+	cartService := service.NewCartService(userRepository, productRepository, cartRepository)
+	cartHandler := handler.NewCartHandler(cartService)
 
 	tokenManager := auth.NewTokenManager(config.JWTSecret, 15*time.Minute)
 	refreshRepository := repository.NewRefreshTokenRepository(pool)
@@ -63,20 +66,25 @@ func main() {
 	mux.HandleFunc("POST /api/v1/auth/refresh", authHandler.Refresh)
 	mux.HandleFunc("POST /api/v1/auth/logout", authHandler.Logout)
 
-	mux.HandleFunc("GET /api/v1/users/{id}", userHandler.GetUser)
-	mux.HandleFunc("PATCH /api/v1/users/{id}", userHandler.RenameUser)
-	mux.HandleFunc("DELETE /api/v1/users/{id}", userHandler.DeleteUser)
+	mux.HandleFunc("GET /api/v1/users/{user_id}", userHandler.GetUser)
+	mux.HandleFunc("PATCH /api/v1/users/{user_id}", userHandler.RenameUser)
+	mux.HandleFunc("DELETE /api/v1/users/{user_id}", userHandler.DeleteUser)
 
 	mux.HandleFunc("GET /health", handler.Health)
 	mux.HandleFunc("POST /api/v1/products", productHandler.CreateProduct)
 	mux.HandleFunc("GET /api/v1/products", productHandler.GetAllProducts)
-	mux.HandleFunc("GET /api/v1/products/{id}", productHandler.GetProduct)
-	mux.HandleFunc("PUT /api/v1/products/{id}", productHandler.UpdateProduct)
-	mux.HandleFunc("DELETE /api/v1/products/{id}", productHandler.DeleteProduct)
+	mux.HandleFunc("GET /api/v1/products/{product_id}", productHandler.GetProduct)
+	mux.HandleFunc("PUT /api/v1/products/{product_id}", productHandler.UpdateProduct)
+	mux.HandleFunc("DELETE /api/v1/products/{product_id}", productHandler.DeleteProduct)
 
-	mux.HandleFunc("GET /api/v1/wallets/{id}", walletHandler.GetWallet)
-	mux.HandleFunc("POST /api/v1/wallets/{id}/topup", walletHandler.TopUp)
-	mux.HandleFunc("POST /api/v1/wallets/{id}/withdraw", walletHandler.Withdraw)
+	mux.HandleFunc("GET /api/v1/wallets/{user_id}", walletHandler.GetWallet)
+	mux.HandleFunc("POST /api/v1/wallets/{user_id}/topup", walletHandler.TopUp)
+	mux.HandleFunc("POST /api/v1/wallets/{user_id}/withdraw", walletHandler.Withdraw)
+
+	mux.HandleFunc("GET /api/v1/carts/{user_id}", cartHandler.GetCart)
+	mux.HandleFunc("POST /api/v1/carts/{user_id}/items", cartHandler.AddItem)
+	mux.HandleFunc("PATCH /api/v1/carts/{user_id}/items/{product_id}", cartHandler.ChangeQuantity)
+	mux.HandleFunc("DELETE /api/v1/carts/{user_id}/items/{product_id}", cartHandler.DeleteItem)
 
 
 	// Сервер

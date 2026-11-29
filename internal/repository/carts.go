@@ -12,6 +12,7 @@ import (
 
 var ErrProductNotFound = errors.New("продукт не найден")
 var ErrCartItemNotFound = errors.New("продукт не найден в корзине")
+var ErrNotEnoughStock = errors.New("недостаточно товара на складе")
 
 type CartRepository struct {
 	pool *pgxpool.Pool
@@ -24,9 +25,14 @@ func NewCartRepository(pool *pgxpool.Pool) *CartRepository {
 func (c *CartRepository) Add(ctx context.Context, userID, productID, quantity int64) (model.CartItem, error) {
 	const query = `
 		INSERT INTO cart_items (user_id, product_id, quantity)
-		VALUES ($1, $2, $3)
+		SELECT $1, p.id, $3
+		FROM products p
+		WHERE p.id = $2 AND p.stock >= $3
 		ON CONFLICT (user_id, product_id)
 		DO UPDATE SET quantity = cart_items.quantity + EXCLUDED.quantity
+		WHERE cart_items.quantity + EXCLUDED.quantity <= (
+			SELECT stock FROM products WHERE id = cart_items.product_id
+		)
 		RETURNING product_id, quantity
 	`
 
@@ -35,6 +41,9 @@ func (c *CartRepository) Add(ctx context.Context, userID, productID, quantity in
 		&cartItem.ProductID,
 		&cartItem.Quantity,
 	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.CartItem{}, ErrNotEnoughStock
+		}
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
 			return model.CartItem{}, ErrProductNotFound
@@ -46,10 +55,12 @@ func (c *CartRepository) Add(ctx context.Context, userID, productID, quantity in
 
 func (c *CartRepository) SetQuantity(ctx context.Context, userID, productID, quantity int64) (model.CartItem, error) {
 	const query = `
-		UPDATE cart_items
+		UPDATE cart_items ci
 		SET quantity = $3
-		WHERE user_id = $1 AND product_id = $2
-		RETURNING product_id, quantity
+		FROM products p
+		WHERE ci.user_id = $1 AND ci.product_id = $2
+		AND p.id = ci.product_id AND p.stock >= $3
+		RETURNING ci.product_id, ci.quantity
 	`
 
 	var cartItem model.CartItem
@@ -58,7 +69,14 @@ func (c *CartRepository) SetQuantity(ctx context.Context, userID, productID, qua
 		&cartItem.Quantity,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return model.CartItem{}, ErrCartItemNotFound
+			exist, e := c.Exists(ctx, userID, productID)
+			if e != nil {
+				return model.CartItem{}, e
+			}
+			if !exist {
+				return model.CartItem{}, ErrCartItemNotFound
+			}
+			return model.CartItem{}, ErrNotEnoughStock
 		}
 		return model.CartItem{}, err
 	}

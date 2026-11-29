@@ -9,8 +9,8 @@ import (
 	"github.com/vanchaooo/go-marketplace/internal/service"
 )
 
-func parseID(r *http.Request) (int64, error) {
-	return strconv.ParseInt(r.PathValue("id"), 10, 64)
+func parseInt64(r *http.Request, path string) (int64, error) {
+	return strconv.ParseInt(r.PathValue(path), 10, 64)
 }
 
 func handleServiceErrors(w http.ResponseWriter, err error) {
@@ -20,13 +20,15 @@ func handleServiceErrors(w http.ResponseWriter, err error) {
 			errors.Is(err, service.ErrInvalidName),
 			errors.Is(err, service.ErrInvalidPrice),
 			errors.Is(err, service.ErrInvalidStock),
-			errors.Is(err, service.ErrAmountNegative):
+			errors.Is(err, service.ErrAmountNegative),
+			errors.Is(err, service.ErrInvalidQuantity):
 			writeError(w, http.StatusBadRequest, err.Error())
 	
 		case
 			errors.Is(err, service.ErrUserNotFound),
 			errors.Is(err, service.ErrProductNotFound),
-			errors.Is(err, service.ErrWalletNotFound):
+			errors.Is(err, service.ErrWalletNotFound),
+			errors.Is(err, service.ErrCartItemNotFound):
 			writeError(w, http.StatusNotFound, err.Error())
 
 		case 
@@ -44,7 +46,8 @@ func handleServiceErrors(w http.ResponseWriter, err error) {
 			writeError(w, http.StatusBadRequest, err.Error())
 
 		case
-			errors.Is(err, service.ErrInsufficientFunds):
+			errors.Is(err, service.ErrInsufficientFunds),
+			errors.Is(err, service.ErrNotEnoughStock):
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
 		
 		default:

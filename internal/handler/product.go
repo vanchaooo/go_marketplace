@@ -42,14 +42,14 @@ func productToResponse(product model.Product) productResponse {
 	}
 }
 
-func (p *ProductHandler) CreateProduct(w http.ResponseWriter, r *http.Request) {
+func (h *ProductHandler) CreateProduct(w http.ResponseWriter, r *http.Request) {
 	var request createProductRequest
 	if err := decodeJSON(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный JSON")
 		return
 	}
 
-	product, err := p.products.AddNewProduct(r.Context(), request.Name, request.Price, request.Stock)
+	product, err := h.products.AddNewProduct(r.Context(), request.Name, request.Price, request.Stock)
 	if err != nil{
 		handleServiceErrors(w, err)
 		return
@@ -58,8 +58,8 @@ func (p *ProductHandler) CreateProduct(w http.ResponseWriter, r *http.Request) {
 	_ = writeJSON(w, http.StatusCreated, productToResponse(product))
 }
 
-func (p *ProductHandler) UpdateProduct(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
+func (h *ProductHandler) UpdateProduct(w http.ResponseWriter, r *http.Request) {
+	id, err := parseInt64(r, "product_id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный ID")
 		return
@@ -71,7 +71,7 @@ func (p *ProductHandler) UpdateProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	product, err := p.products.UpdateProduct(r.Context(), id, request.Name, request.Price, request.Stock)
+	product, err := h.products.UpdateProduct(r.Context(), id, request.Name, request.Price, request.Stock)
 	if err != nil {
 		handleServiceErrors(w, err)
 		return
@@ -80,14 +80,14 @@ func (p *ProductHandler) UpdateProduct(w http.ResponseWriter, r *http.Request) {
 	_ = writeJSON(w, http.StatusOK, productToResponse(product))
 }
 
-func (p *ProductHandler) DeleteProduct(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
+func (h *ProductHandler) DeleteProduct(w http.ResponseWriter, r *http.Request) {
+	id, err := parseInt64(r, "product_id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный ID")
 		return
 	}
 
-	if err := p.products.DeleteProduct(r.Context(), id); err != nil {
+	if err := h.products.DeleteProduct(r.Context(), id); err != nil {
 		handleServiceErrors(w, err)
 		return
 	}
@@ -95,14 +95,14 @@ func (p *ProductHandler) DeleteProduct(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (p *ProductHandler) GetProduct(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
+func (h *ProductHandler) GetProduct(w http.ResponseWriter, r *http.Request) {
+	productID, err := parseInt64(r, "product_id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный ID")
 		return
 	}
 
-	product, err := p.products.GetProduct(r.Context(), id)
+	product, err := h.products.GetProduct(r.Context(), productID)
 	if err != nil {
 		handleServiceErrors(w, err)
 		return
@@ -111,8 +111,8 @@ func (p *ProductHandler) GetProduct(w http.ResponseWriter, r *http.Request) {
 	_ = writeJSON(w, http.StatusOK, productToResponse(product))
 }
 
-func (p *ProductHandler) GetAllProducts(w http.ResponseWriter, r *http.Request) {
-	products, err := p.products.GetAllProducts(r.Context())
+func (h *ProductHandler) GetAllProducts(w http.ResponseWriter, r *http.Request) {
+	products, err := h.products.GetAllProducts(r.Context())
 	if err != nil {
 		handleServiceErrors(w, err)
 		return

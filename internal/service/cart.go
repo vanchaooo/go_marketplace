@@ -56,6 +56,9 @@ func (c *CartService) AddToCart(ctx context.Context, userID, productID, quantity
 		if errors.Is(err, repository.ErrProductNotFound) {
 			return model.CartItem{}, ErrProductNotFound
 		}
+		if errors.Is(err, repository.ErrNotEnoughStock) {
+			return model.CartItem{}, ErrNotEnoughStock
+		}
 		return model.CartItem{}, err
 	}
 	return cartItem, nil
@@ -73,6 +76,9 @@ func (c *CartService) ChangeQuantity(ctx context.Context, userID, productID, qua
 	if err != nil {
 		if errors.Is(err, repository.ErrCartItemNotFound) {
 			return model.CartItem{}, ErrCartItemNotFound
+		}
+		if errors.Is(err, repository.ErrNotEnoughStock) {
+			return model.CartItem{}, ErrNotEnoughStock
 		}
 		return model.CartItem{}, err
 	}

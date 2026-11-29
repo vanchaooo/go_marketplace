@@ -36,7 +36,7 @@ func walletToResponse(wallet model.Wallet) walletResponse {
 }
 
 func (h *WalletHandler) TopUp(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
+	id, err := parseInt64(r, "user_id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный ID")
 		return
@@ -58,7 +58,7 @@ func (h *WalletHandler) TopUp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *WalletHandler) Withdraw(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
+	id, err := parseInt64(r, "user_id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "некореектный ID")
 		return
@@ -80,7 +80,7 @@ func (h *WalletHandler) Withdraw(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *WalletHandler) GetWallet(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
+	id, err := parseInt64(r, "user_id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный ID")
 		return

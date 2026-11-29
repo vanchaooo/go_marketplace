@@ -38,8 +38,8 @@ func userToResponse(user model.User) userResponse {
 	}
 }
 
-func (u *UserHandler) RenameUser(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
+func (h *UserHandler) RenameUser(w http.ResponseWriter, r *http.Request) {
+	id, err := parseInt64(r, "user_id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный ID")
 		return
@@ -51,7 +51,7 @@ func (u *UserHandler) RenameUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, err := u.users.RenameUser(r.Context(), id, request.Name)
+	user, err := h.users.RenameUser(r.Context(), id, request.Name)
 	if err != nil {
 		handleServiceErrors(w, err)
 		return
@@ -60,14 +60,14 @@ func (u *UserHandler) RenameUser(w http.ResponseWriter, r *http.Request) {
 	_ = writeJSON(w, http.StatusOK, userToResponse(user))
 }
 
-func (u *UserHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
+func (h *UserHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
+	id, err := parseInt64(r, "user_id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный ID")
 		return
 	}
 
-	if err := u.users.DeleteUser(r.Context(), id); err != nil {
+	if err := h.users.DeleteUser(r.Context(), id); err != nil {
 		handleServiceErrors(w, err)
 		return
 	}
@@ -75,14 +75,14 @@ func (u *UserHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (u *UserHandler) GetUser(w http.ResponseWriter, r *http.Request) {
-	id, err := parseID(r)
+func (h *UserHandler) GetUser(w http.ResponseWriter, r *http.Request) {
+	id, err := parseInt64(r, "user_id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "некорректный ID")
 		return
 	}
 
-	user, err := u.users.GetUser(r.Context(), id)
+	user, err := h.users.GetUser(r.Context(), id)
 	if err != nil {
 		handleServiceErrors(w, err)
 		return
