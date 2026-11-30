@@ -41,15 +41,16 @@ type Product struct {
 
 type OrderItem struct {
 	ProductID int64
-	ProductName string
-	Price int64
-	Quantity int64
+	Name      string
+	Quantity  int64
+	Price     int64
 }
 
 type Order struct {
-	OrderID int64
-	UserID int64
-	Product []OrderItem
-	Total int64
-	Status string
+	ID        int64
+	UserID    int64
+	Total     int64
+	Status    string
+	CreatedAt time.Time
+	Items     []OrderItem
 }

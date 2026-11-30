@@ -1,50 +1,246 @@
 package repository
 
 import (
-	"math"
-	"sort"
+	"context"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vanchaooo/go-marketplace/internal/model"
 )
 
+var ErrOrderNotFound = errors.New("заказ не найден")
+var ErrCartIsEmpty = errors.New("корзина пуста")
+var ErrOrderNotCancellable = errors.New("заказ нельзя отменить")
+
 type OrderRepository struct {
-	orders map[int64]*model.Order
-	nextID int64
+	pool *pgxpool.Pool
 }
 
-func NewOrderPerository() *OrderRepository{
-	return &OrderRepository{
-		orders: make(map[int64]*model.Order),
-		nextID: 1,
+func NewOrderRepository(pool *pgxpool.Pool) *OrderRepository {
+	return &OrderRepository{pool: pool}
+}
+
+func (r *OrderRepository) OrderOneItem(ctx context.Context, userID, productID int64) (model.Order, error) {
+	return r.Checkout(ctx, userID, &productID)
+}
+
+func (r *OrderRepository) OrderAllItems(ctx context.Context, userID int64) (model.Order, error) {
+	return r.Checkout(ctx, userID, nil)
+}
+
+func (r *OrderRepository) Checkout(ctx context.Context, userID int64, productID *int64) (model.Order, error) {
+	transaction, err := r.pool.Begin(ctx)
+	if err != nil {
+		return model.Order{}, err
 	}
-}
+	defer transaction.Rollback(ctx)
 
-func (o OrderRepository) Add(order *model.Order) (int64, bool) {
-	if o.nextID == 0 || o.nextID == math.MaxInt64 {
-		return 0, false
+	rows, err := r.pool.Query(ctx, `
+		SELECT p.id, p.name, p.price, ci.quantity
+		FROM cart_items ci
+		JOIN products p ON p.id = ci.product_id
+		WHERE ci.user_id = $1 AND ($2::BIGINT IS NULL OR p.id = $2)
+		ORDER BY p.id
+		FOR UPDATE OF p
+	`)
+	if err != nil {
+		return model.Order{}, err
 	}
 
-	order.OrderID = o.nextID
-	o.orders[order.OrderID] = order
-	o.nextID++
-	return order.OrderID, true
-}
+	items := []model.OrderItem{}
+	var total int64
+	for rows.Next() {
+		var item model.OrderItem
+		if err := rows.Scan(&item); err != nil {
+			rows.Close()
+			return model.Order{}, err
+		}
+		total += item.Price*item.Quantity
+		items = append(items, item)
+	}
+	rows.Close()
 
-func (o OrderRepository) Get(orderID int64) (*model.Order, bool) {
-	order, ok := o.orders[orderID]
-	return order, ok
-}
+	if len(items) == 0 {
+		if productID != nil {
+			return model.Order{}, ErrCartItemNotFound
+		}
+		return model.Order{}, ErrCartIsEmpty
+	}
 
-func (o OrderRepository) GetAll(userID int64) []*model.Order {
-	result := []*model.Order{}
-
-	for _, order := range o.orders {
-		if order.UserID == userID {
-			result = append(result, order)
+	for _, item := range items {
+		response, err := transaction.Exec(ctx, `
+			UPDATE product
+			SET stock = stock - $2
+			WHERE id = $1 AND stock >= $2
+		`, item.ProductID, item.Quantity)
+		if err != nil {
+			return model.Order{}, err
+		}
+		if response.RowsAffected() == 0 {
+			return model.Order{}, ErrNotEnoughStock
 		}
 	}
 
-	sort.Slice(result, func(i, j int) bool {
-		return result[i].OrderID < result[j].OrderID
-	})
-	return result
+	response, err := transaction.Exec(ctx, `
+		UPDATE wallets
+		SET balance = balance - $2
+		WHERE user_id = $1 AND balance >= $2
+	`, userID, total)
+	if err != nil {
+		return model.Order{}, err
+	}
+	if response.RowsAffected() == 0 {
+		return model.Order{}, ErrInsufficientFunds
+	}
+
+	order := model.Order{UserID: userID, Total: total, Status: "paid", Items: items}
+	if err := transaction.QueryRow(ctx, `
+		INSERT into orders (user_id, total, status)
+		VALUES ($1, $2, $3)
+		RETURNING id, created_at
+	`, userID, total, order.Status).Scan(&order.ID, &order.CreatedAt); err != nil {
+		return model.Order{}, err
+	}
+
+	for _, item := range items {
+		if _, err := transaction.Exec(ctx, `
+			INSERT INTO order_items (order_id, product_id, quantity, price)
+			VALUES ($1, $2, $3, $4)
+		`, order.ID, item.ProductID, item.Quantity, item.Price); err != nil {
+			return model.Order{} , err
+		}
+	}
+
+	if _, err := transaction.Exec(ctx, `
+		DELETE from cart_items
+		WHERE user_id = $1 AND ($2::BIGINT IS NULL OR product_id = $2)
+	`, userID, productID); err != nil {
+		return model.Order{}, err
+	}
+
+	if err := transaction.Commit(ctx); err != nil {
+		return model.Order{}, err
+	}
+	return order, nil
+}
+
+func (r *OrderRepository) Get(ctx context.Context, userID, orderID int64) (model.Order, error) {
+	var order model.Order
+	if err := r.pool.QueryRow(ctx, `
+		SELECT id, user_id, total, status, created_at
+		FROM orders
+		WHERE user_id = $1 AND id = $2
+	`, userID, orderID).Scan(&order.ID, &order.UserID, &order.Total, &order.Status, &order.CreatedAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.Order{}, ErrOrderNotFound
+		}
+		return model.Order{}, err
+	}
+
+	rows, err := r.pool.Query(ctx, `
+		SELECT oi.product_id, p.name, oi.quantity, oi.price
+		FROM order_items oi
+		JOIN products p ON p.id = oi.product_id
+		WHERE oi.order_id = $1
+		ORDER BY oi.product_id
+	`, orderID)
+	if err != nil {
+		return model.Order{}, err
+	}
+	defer rows.Close()
+
+	order.Items = []model.OrderItem{}
+	for rows.Next() {
+		var item model.OrderItem
+		if err := rows.Scan(&item.ProductID, &item.Name, &item.Quantity, &item.Price); err != nil {
+			return model.Order{}, err
+		}
+		order.Items = append(order.Items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return model.Order{}, err
+	}
+	return order, nil
+}
+
+func (r *OrderRepository) GetAll(ctx context.Context, userID int64) ([]model.Order, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, user_id, total, status, created_at
+		FROM orders
+		WHERE user_id = $1
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var orders = []model.Order{}
+	for rows.Next() {
+		var order model.Order
+		if err := rows.Scan(&order.ID, &order.UserID, &order.Total, &order.Status, &order.CreatedAt); err != nil {
+			return nil, err
+		}
+		orders = append(orders, order)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return orders, nil
+}
+
+func (r *OrderRepository) Cancel(ctx context.Context, userID, orderID int64) (model.Order, error) {
+	transaction, err := r.pool.Begin(ctx)
+	if err != nil {
+		return model.Order{}, err
+	}
+	defer transaction.Rollback(ctx)
+
+	var order model.Order
+	err = transaction.QueryRow(ctx, `
+		UPDATE orders
+		SET status = 'cancelled'
+		WHERE id = $1 AND user_id = $2 AND status 'paid'
+		RETURNING id, user_id, total, status, created_at
+	`, orderID, userID).Scan(&order.ID, &order.UserID, &order.Total, &order.Status, &order.CreatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			var status string
+			check := transaction.QueryRow(ctx, `
+				SELECT status
+				FROM orders
+				WHERE id = $1 AND user_id = $2			
+			`, userID, orderID).Scan(&status)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return model.Order{}, ErrOrderNotFound
+			}
+			if check != nil {
+				return model.Order{}, err
+			}
+			return model.Order{}, ErrOrderNotCancellable
+		}
+		return model.Order{}, err
+	}
+
+	if _, err := transaction.Exec(ctx, `
+		UPDATE products p
+		SET stock = stock + oi.quantity
+		FROM order_items oi
+		WHERE oi.order_id = $1 AND p.id = oi.product_id
+	`, orderID); err != nil {
+		return model.Order{}, err
+	}
+
+	if _, err := transaction.Exec(ctx, `
+		UPDATE wallets
+		SET balance = balance + $2
+		WHERE user_id = $1
+	`, userID, order.Total); err != nil {
+		return model.Order{}, err
+	}
+
+	if err := transaction.Commit(ctx); err != nil {
+		return model.Order{}, err
+	}
+	return order, nil
 }
