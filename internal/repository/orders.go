@@ -21,29 +21,29 @@ func NewOrderRepository(pool *pgxpool.Pool) *OrderRepository {
 	return &OrderRepository{pool: pool}
 }
 
-func (r *OrderRepository) OrderOneItem(ctx context.Context, userID, productID int64) (model.Order, error) {
-	return r.Checkout(ctx, userID, &productID)
+func (r *OrderRepository) Order(ctx context.Context, userID, productID int64) (model.Order, error) {
+	return r.checkout(ctx, userID, &productID)
 }
 
-func (r *OrderRepository) OrderAllItems(ctx context.Context, userID int64) (model.Order, error) {
-	return r.Checkout(ctx, userID, nil)
+func (r *OrderRepository) OrderCart(ctx context.Context, userID int64) (model.Order, error) {
+	return r.checkout(ctx, userID, nil)
 }
 
-func (r *OrderRepository) Checkout(ctx context.Context, userID int64, productID *int64) (model.Order, error) {
+func (r *OrderRepository) checkout(ctx context.Context, userID int64, productID *int64) (model.Order, error) {
 	transaction, err := r.pool.Begin(ctx)
 	if err != nil {
 		return model.Order{}, err
 	}
 	defer transaction.Rollback(ctx)
 
-	rows, err := r.pool.Query(ctx, `
+	rows, err := transaction.Query(ctx, `
 		SELECT p.id, p.name, p.price, ci.quantity
 		FROM cart_items ci
 		JOIN products p ON p.id = ci.product_id
 		WHERE ci.user_id = $1 AND ($2::BIGINT IS NULL OR p.id = $2)
 		ORDER BY p.id
 		FOR UPDATE OF p
-	`)
+	`, userID, productID)
 	if err != nil {
 		return model.Order{}, err
 	}
@@ -52,7 +52,7 @@ func (r *OrderRepository) Checkout(ctx context.Context, userID int64, productID 
 	var total int64
 	for rows.Next() {
 		var item model.OrderItem
-		if err := rows.Scan(&item); err != nil {
+		if err := rows.Scan(&item.ProductID, &item.Name, &item.Quantity, &item.Price); err != nil {
 			rows.Close()
 			return model.Order{}, err
 		}
@@ -60,6 +60,9 @@ func (r *OrderRepository) Checkout(ctx context.Context, userID int64, productID 
 		items = append(items, item)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return model.Order{}, err
+	}
 
 	if len(items) == 0 {
 		if productID != nil {
@@ -70,7 +73,7 @@ func (r *OrderRepository) Checkout(ctx context.Context, userID int64, productID 
 
 	for _, item := range items {
 		response, err := transaction.Exec(ctx, `
-			UPDATE product
+			UPDATE products
 			SET stock = stock - $2
 			WHERE id = $1 AND stock >= $2
 		`, item.ProductID, item.Quantity)
@@ -169,6 +172,7 @@ func (r *OrderRepository) GetAll(ctx context.Context, userID int64) ([]model.Ord
 		SELECT id, user_id, total, status, created_at
 		FROM orders
 		WHERE user_id = $1
+		ORDER BY id DESC
 	`, userID)
 	if err != nil {
 		return nil, err
@@ -200,7 +204,7 @@ func (r *OrderRepository) Cancel(ctx context.Context, userID, orderID int64) (mo
 	err = transaction.QueryRow(ctx, `
 		UPDATE orders
 		SET status = 'cancelled'
-		WHERE id = $1 AND user_id = $2 AND status 'paid'
+		WHERE id = $1 AND user_id = $2 AND status = 'paid'
 		RETURNING id, user_id, total, status, created_at
 	`, orderID, userID).Scan(&order.ID, &order.UserID, &order.Total, &order.Status, &order.CreatedAt)
 	if err != nil {
@@ -210,12 +214,12 @@ func (r *OrderRepository) Cancel(ctx context.Context, userID, orderID int64) (mo
 				SELECT status
 				FROM orders
 				WHERE id = $1 AND user_id = $2			
-			`, userID, orderID).Scan(&status)
+			`, orderID, userID).Scan(&status)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return model.Order{}, ErrOrderNotFound
 			}
 			if check != nil {
-				return model.Order{}, err
+				return model.Order{}, check
 			}
 			return model.Order{}, ErrOrderNotCancellable
 		}
@@ -224,7 +228,7 @@ func (r *OrderRepository) Cancel(ctx context.Context, userID, orderID int64) (mo
 
 	if _, err := transaction.Exec(ctx, `
 		UPDATE products p
-		SET stock = stock + oi.quantity
+		SET stock = p.stock + oi.quantity
 		FROM order_items oi
 		WHERE oi.order_id = $1 AND p.id = oi.product_id
 	`, orderID); err != nil {

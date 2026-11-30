@@ -1,172 +1,142 @@
 package service
 
-// import (
-// 	"context"
-// 	"fmt"
-// 	"math"
+import (
+	"context"
+	"errors"
+	"github.com/vanchaooo/go-marketplace/internal/model"
+	"github.com/vanchaooo/go-marketplace/internal/repository"
+)
 
-// 	"github.com/vanchaooo/go-marketplace/internal/model"
-// 	"github.com/vanchaooo/go-marketplace/internal/repository"
-// )
+func handleOrderErrors(err error) error {
+	switch {
+		case
+			errors.Is(err, repository.ErrOrderNotFound):
+			return ErrOrderNotFound
+		
+		case 
+			errors.Is(err, repository.ErrCartIsEmpty):
+			return ErrCartIsEmpty
 
-// type OrderService struct {
-// 	users    *repository.UserRepository
-// 	wallets  *repository.WalletRepository
-// 	products *repository.ProductRepository
-// 	carts    *repository.CartRepository
-// 	orders   *repository.OrderRepository
-// 	history  *repository.HistoryRepository
-// }
- 
-// func NewOrderService(
-// 	users *repository.UserRepository,
-// 	wallets *repository.WalletRepository,
-// 	products *repository.ProductRepository,
-// 	carts *repository.CartRepository,
-// 	orders *repository.OrderRepository,
-// 	history *repository.HistoryRepository,
-// ) *OrderService {
-// 	return &OrderService{
-// 		users:    users,
-// 		wallets:  wallets,
-// 		products: products,
-// 		carts:    carts,
-// 		orders:   orders,
-// 		history:  history,
-// 	}
-// }
+		case
+			errors.Is(err, repository.ErrCartItemNotFound):
+			return ErrCartItemNotFound
+		
+		case
+			errors.Is(err, repository.ErrOrderNotCancellable):
+			return ErrOrderNotCancellable
 
-// func (o *OrderService) MakeOrder(ctx context.Context, userID int64) (int64, bool) {
-// 	cart, ok := userCart(o.users, o.carts, userID)
-// 	if !ok {
-// 		return 0, false
-// 	}
+		case
+			errors.Is(err, repository.ErrNotEnoughStock):
+			return ErrNotEnoughStock
+		
+		case errors.Is(err, repository.ErrInsufficientFunds):
+			return ErrInsufficientFunds
 
-// 	wallet, ok := o.wallets.Get(userID)
-// 	if !ok {
-// 		return 0, false
-// 	}
+		default:
+			return err
+	}
+}
 
-// 	if cart.IsEmpty() {
-// 		return 0, false
-// 	}
+type OrderService struct {
+	users  *repository.UserRepository
+	orders *repository.OrderRepository
+}
 
-// 	items, ok := buildOrderItem(ctx, cart, o.products, true)
-// 	if !ok {
-// 		return 0, false
-// 	}
+func NewOrderService(users  *repository.UserRepository, orders *repository.OrderRepository) *OrderService {
+	return &OrderService{users: users, orders: orders}
+}
 
-// 	total, ok := model.CalculateOrderTotal(items)
-// 	if !ok {
-// 		return 0, false
-// 	}
-// 	if !wallet.HasEnoughMoney(total) {
-// 		return 0, false
-// 	}
- 
-// 	order, ok := model.NewOrder(userID, items)
-// 	if !ok {
-// 		return 0, false
-// 	}
+func (s *OrderService) OrderItem(ctx context.Context, userID, productID int64) (model.Order, error) {
+	if userID <= 0 || productID <= 0 {
+		return model.Order{}, ErrInvalidID
+	}
+	exist, err := s.users.Exists(ctx, userID)
+	if err != nil {
+		return model.Order{}, err
+	}
+	if !exist {
+		return model.Order{}, ErrUserNotFound
+	}
 
-// 	orderID, ok := o.orders.Add(&order)
-// 	if !ok {
-// 		return 0, false
-// 	}
+	order, err := s.orders.Order(ctx, userID, productID)
+	if err != nil {
+		return model.Order{}, handleOrderErrors(err)
+	}
+	return order, nil
+}
 
-// 	wallet.Withdraw(total)
-// 	for _, item := range items {
-// 		product, _ := o.products.Get(ctx, item.ProductID)
-// 		product.Reserve(item.Quantity)
-// 	}
-// 	cart.Clear()
+func (s *OrderService) OrderAllItems(ctx context.Context, userID int64) (model.Order, error) {
+	if userID <= 0 {
+		return model.Order{}, ErrInvalidID
+	}
+	exist, err := s.users.Exists(ctx, userID)
+	if err != nil {
+		return model.Order{}, err
+	}
+	if !exist {
+		return model.Order{}, ErrUserNotFound
+	}
 
-// 	text := fmt.Sprintf("Покупка: Заказ №%d на сумму %d.\n", orderID, total)
-// 	o.history.Add(userID, text)
-// 	return orderID, true
-// }
+	order, err := s.orders.OrderCart(ctx, userID)
+	if err != nil {
+		return model.Order{}, handleOrderErrors(err)
+	}
+	return order, nil
+}
 
-// func (s *OrderService) CancelOrder(ctx context.Context, userID, orderID int64) bool {
-// 	if !s.users.Exists(userID) {
-// 		return false
-// 	}
-// 	wallet, exists := s.wallets.Get(userID)
-// 	if !exists {
-// 		return false
-// 	}
-// 	order, exists := s.orders.Get(orderID)
-// 	if !exists {
-// 		return false
-// 	}
-// 	if order.UserID != userID {
-// 		return false
-// 	}
-// 	if !order.IsPaid() {
-// 		return false
-// 	}
- 
-// 	if wallet.Balance > math.MaxInt64-order.Total {
-// 		return false
-// 	}
-// 	for _, item := range order.Product {
-// 		product, err := s.products.Get(ctx, item.ProductID)
-// 		if err != nil{
-// 			return false
-// 		}
-// 		if product.Stock > math.MaxInt64-item.Quantity {
-// 			return false
-// 		}
-// 	}
- 
-// 	for _, item := range order.Product {
-// 		product, _ := s.products.Get(ctx, item.ProductID)
-// 		product.AddStock(item.Quantity)
-// 	}
-// 	wallet.TopUp(order.Total)
-// 	order.MarkCancelled()
- 
-// 	line := fmt.Sprintf("Отмена: заказ %d, возвращено %d", orderID, order.Total)
-// 	s.history.Add(userID, line)
- 
-// 	return true
-// }
+func (s *OrderService) GetOrder(ctx context.Context, userID, orderID int64) (model.Order, error) {
+	if userID <= 0 || orderID <= 0{
+		return model.Order{}, ErrInvalidID
+	}
+	exist, err := s.users.Exists(ctx, userID)
+	if err != nil {
+		return model.Order{}, err
+	}
+	if !exist {
+		return model.Order{}, ErrUserNotFound
+	}
 
-// func (s *OrderService) GetOrder(userID, orderID int64) (model.Order, bool) {
-// 	if !s.users.Exists(userID) {
-// 		return model.Order{}, false
-// 	}
- 
-// 	order, exists := s.orders.Get(orderID)
-// 	if !exists || order.UserID != userID {
-// 		return model.Order{}, false
-// 	}
- 
-// 	return order.Copy(), true
-// }
- 
-// func (s *OrderService) GetOrderItems(userID, orderID int64) ([]model.OrderItem, bool) {
-// 	order, ok := s.GetOrder(userID, orderID)
-// 	if !ok {
-// 		return nil, false
-// 	}
- 
-// 	return order.Product, true
-// }
- 
-// func (s *OrderService) GetUserOrders(userID int64) []int64 {
-// 	result := []int64{}
- 
-// 	if !s.users.Exists(userID) {
-// 		return result
-// 	}
- 
-// 	for _, order := range s.orders.GetAll(userID) {
-// 		result = append(result, order.OrderID)
-// 	}
-// 	return result
-// }
- 
-// func (s *OrderService) GetUserHistory(userID int64) []string {
-// 	return s.history.Get(userID)
-// }
- 
+	order, err := s.orders.Get(ctx, userID, orderID)
+	if err != nil {
+		return model.Order{}, handleOrderErrors(err)
+	}
+	return order, nil
+}
+
+func (s *OrderService) GetAllorders(ctx context.Context, userID int64) ([]model.Order, error) {
+	if userID <= 0 {
+		return nil, ErrInvalidID
+	}
+	exist, err := s.users.Exists(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !exist {
+		return nil, ErrUserNotFound
+	}
+
+	orders, err := s.orders.GetAll(ctx, userID)
+	if err != nil {
+		return nil, handleOrderErrors(err)
+	}
+	return orders, nil
+}
+
+func (s *OrderService) CancelOrder(ctx context.Context, userID, orderID int64) (model.Order, error) {
+	if userID <= 0 || orderID <= 0 {
+		return model.Order{}, ErrInvalidID
+	}
+	exist, err := s.users.Exists(ctx, userID)
+	if err != nil {
+		return model.Order{}, err
+	}
+	if !exist {
+		return model.Order{}, ErrUserNotFound
+	}
+
+	order, err := s.orders.Cancel(ctx, userID, orderID)
+	if err != nil {
+		return model.Order{}, handleOrderErrors(err)
+	}
+	return order, nil
+}

@@ -27,6 +27,9 @@ var (
 	ErrCartItemNotFound = errors.New("продукт не найден в корзине")
 	ErrInvalidQuantity = errors.New("количество должно быть не менее 1 штуки")
 	ErrNotEnoughStock = errors.New("недостаточно товара на складе")
+	ErrOrderNotFound = errors.New("заказ не найден")
+	ErrCartIsEmpty = errors.New("корзина пуста")
+	ErrOrderNotCancellable = errors.New("заказ нельзя отменить")
 )
 
 // func userCart(
