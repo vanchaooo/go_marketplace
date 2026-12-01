@@ -28,7 +28,8 @@ func handleServiceErrors(w http.ResponseWriter, err error) {
 			errors.Is(err, service.ErrUserNotFound),
 			errors.Is(err, service.ErrProductNotFound),
 			errors.Is(err, service.ErrWalletNotFound),
-			errors.Is(err, service.ErrCartItemNotFound):
+			errors.Is(err, service.ErrCartItemNotFound),
+			errors.Is(err, service.ErrOrderNotFound):
 			writeError(w, http.StatusNotFound, err.Error())
 
 		case 
@@ -37,7 +38,8 @@ func handleServiceErrors(w http.ResponseWriter, err error) {
 			writeError(w, http.StatusUnauthorized, err.Error())
 
 		case 
-			errors.Is(err, service.ErrEmailTaken):
+			errors.Is(err, service.ErrEmailTaken),
+			errors.Is(err, service.ErrOrderNotCancellable):
 			writeError(w, http.StatusConflict, err.Error())
 
 		case 
@@ -47,9 +49,10 @@ func handleServiceErrors(w http.ResponseWriter, err error) {
 
 		case
 			errors.Is(err, service.ErrInsufficientFunds),
-			errors.Is(err, service.ErrNotEnoughStock):
+			errors.Is(err, service.ErrNotEnoughStock),
+			errors.Is(err, service.ErrCartIsEmpty):
 			writeError(w, http.StatusUnprocessableEntity, err.Error())
-		
+
 		default:
 			log.Println("internal error:", err)
 			writeError(w, http.StatusInternalServerError, "внутренняя ошибка")

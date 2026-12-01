@@ -58,6 +58,10 @@ func main() {
 	authService := service.NewAuthService(userRepository, walletRepository, refreshRepository, tokenManager, 30*24*time.Hour)
 	authHandler := handler.NewAuthHandler(authService)
 
+	orderRepository := repository.NewOrderRepository(pool)
+	orderService := service.NewOrderService(userRepository, orderRepository)
+	orderHandler := handler.NewOrderHandler(orderService)
+
 
 	mux := http.NewServeMux()
 
@@ -85,6 +89,12 @@ func main() {
 	mux.HandleFunc("POST /api/v1/carts/{user_id}/items", cartHandler.AddItem)
 	mux.HandleFunc("PATCH /api/v1/carts/{user_id}/items/{product_id}", cartHandler.ChangeQuantity)
 	mux.HandleFunc("DELETE /api/v1/carts/{user_id}/items/{product_id}", cartHandler.DeleteItem)
+
+	mux.HandleFunc("POST /api/v1/orders/{user_id}", orderHandler.OrderAllItems)
+	mux.HandleFunc("POST /api/v1/orders/{user_id}/items/{product_id}", orderHandler.OrderItem)
+	mux.HandleFunc("GET /api/v1/orders/{user_id}", orderHandler.GetAllOrders)
+	mux.HandleFunc("GET /api/v1/orders/{user_id}/{order_id}", orderHandler.GetOrder)
+	mux.HandleFunc("POST /api/v1/orders/{user_id}/cancel/{order_id}", orderHandler.CancelOrder)
 
 
 	// Сервер

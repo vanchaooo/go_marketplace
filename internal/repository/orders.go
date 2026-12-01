@@ -37,7 +37,7 @@ func (r *OrderRepository) checkout(ctx context.Context, userID int64, productID 
 	defer transaction.Rollback(ctx)
 
 	rows, err := transaction.Query(ctx, `
-		SELECT p.id, p.name, p.price, ci.quantity
+		SELECT p.id, p.name, ci.quantity, p.price
 		FROM cart_items ci
 		JOIN products p ON p.id = ci.product_id
 		WHERE ci.user_id = $1 AND ($2::BIGINT IS NULL OR p.id = $2)
@@ -215,7 +215,7 @@ func (r *OrderRepository) Cancel(ctx context.Context, userID, orderID int64) (mo
 				FROM orders
 				WHERE id = $1 AND user_id = $2			
 			`, orderID, userID).Scan(&status)
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(check, pgx.ErrNoRows) {
 				return model.Order{}, ErrOrderNotFound
 			}
 			if check != nil {
